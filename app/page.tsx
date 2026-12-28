@@ -92,7 +92,12 @@ function HomePageInner() {
 
   // Main Database handlers
   async function handleDeleteMainRows(emails: string[]) {
-    await fetch("/api/main-contacts", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ emails }) });
+    const res = await fetch("/api/main-contacts", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ emails }) });
+    if (!res.ok) {
+      const json = await res.json().catch(() => null);
+      alert(json?.error || `Delete failed (HTTP ${res.status})`);
+      return;
+    }
     setMainRowsOverride(null);
     setMainTotalOverride(null);
     reloadMailCounts();
@@ -120,7 +125,12 @@ function HomePageInner() {
 
   // Contacts handlers
   async function handleDeleteRows(ids: string[]) {
-    await fetch("/api/contacts", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }) });
+    const res = await fetch("/api/contacts", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }) });
+    if (!res.ok) {
+      const json = await res.json().catch(() => null);
+      alert(json?.error || `Delete failed (HTTP ${res.status})`);
+      return;
+    }
     reloadMailCounts();
     bumpDataVersion();
   }
@@ -145,7 +155,12 @@ function HomePageInner() {
 
   // Mailers handlers
   async function handleDeleteMailers(ids: string[]) {
-    await fetch("/api/mailers", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mailer_ids: ids }) });
+    const res = await fetch("/api/mailers", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mailer_ids: ids }) });
+    if (!res.ok) {
+      const json = await res.json().catch(() => null);
+      alert(json?.error || `Delete failed (HTTP ${res.status})`);
+      return;
+    }
     bumpDataVersion();
   }
   async function handleBulkDeleteMailers(mailerIds: string[]): Promise<{ deleted: number; notFound: string[] }> {

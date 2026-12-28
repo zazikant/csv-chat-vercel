@@ -296,21 +296,38 @@ export async function DELETE(req: NextRequest) {
   const body = await req.json();
 
   if (Array.isArray(body.mailer_ids)) {
-    // .select("mailer_id") returns the rows actually deleted so the UI can
+    // Chunk the deletes — Supabase's .in() filter bails on very large arrays
+    // (URL length + query planner limits). 500 per batch is a safe ceiling,
+    // same as the main-contacts and contacts DELETE routes.
+    // `.select("mailer_id")` returns the rows actually deleted so the UI can
     // report an accurate count + not-found list.
-    const requested: string[] = body.mailer_ids.map((m: string) => String(m).trim());
-    const { data: deletedRows, error } = await supabase
-      .from("mailers")
-      .delete()
-      .in("mailer_id", requested)
-      .select("mailer_id");
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+    const BATCH = 500;
+    const requested: string[] = body.mailer_ids.map((m: string) => String(m).trim()).filter(Boolean);
+    if (requested.length === 0) return NextResponse.json({ error: "mailer_ids array is empty" }, { status: 400 });
+    let deletedCount = 0;
+    const found = new Set<string>();
+    const errors: string[] = [];
+    for (let i = 0; i < requested.length; i += BATCH) {
+      const batch = requested.slice(i, i + BATCH);
+      const { data: deletedRows, error } = await supabase
+        .from("mailers")
+        .delete()
+        .in("mailer_id", batch)
+        .select("mailer_id");
+      if (error) errors.push(`Batch ${Math.floor(i / BATCH) + 1}: ${error.message}`);
+      else {
+        deletedCount += (deletedRows ?? []).length;
+        for (const r of deletedRows ?? []) found.add(r.mailer_id);
+      }
     }
-    const found = new Set((deletedRows ?? []).map((r: { mailer_id: string }) => r.mailer_id));
     const notFound = requested.filter((m) => !found.has(m));
-    return NextResponse.json({ success: true, deleted: (deletedRows ?? []).length, notFound });
+    if (errors.length > 0) {
+      return NextResponse.json(
+        { error: `Some batches failed: ${errors.join("; ")}`, deleted: deletedCount, notFound },
+        { status: 500 }
+      );
+    }
+    return NextResponse.json({ success: true, deleted: deletedCount, notFound });
   }
 
   const { mailer_id } = body;

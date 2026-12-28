@@ -35,7 +35,8 @@ interface Props {
  * Safety:
  *   - Requires explicit confirmation (red button)
  *   - Shows a preview before deleting
- *   - Caps at 500 PKs per operation (matches the upload limit)
+ *   - Duplicates are removed before deleting; any list size is fine — the API
+ *     deletes in 500-per-batch chunks server-side and reports the exact count
  */
 export default function BulkDeleteModal({
   entityName, pkFieldName, pkLabel, pkAliases = [], onClose, onDelete,

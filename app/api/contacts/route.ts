@@ -288,9 +288,23 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ success: true, deleted: deletedCount, notFound });
   }
   if (Array.isArray(body.ids)) {
-    const { error } = await supabase.from("contacts").delete().in("id", body.ids);
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-    return NextResponse.json({ success: true, deleted: body.ids.length });
+    // Chunk the deletes — same 500-per-batch ceiling as the emails path
+    // (very large .in(...) arrays bail on URL length limits).
+    const BATCH = 500;
+    const ids: number[] = body.ids.map((v: unknown) => Number(v)).filter((n: number) => Number.isFinite(n));
+    if (ids.length === 0) return NextResponse.json({ error: "ids array is empty" }, { status: 400 });
+    let deletedCount = 0;
+    const errors: string[] = [];
+    for (let i = 0; i < ids.length; i += BATCH) {
+      const batch = ids.slice(i, i + BATCH);
+      const { data: deletedRows, error } = await supabase.from("contacts").delete().in("id", batch).select("id");
+      if (error) errors.push(`Batch ${Math.floor(i / BATCH) + 1}: ${error.message}`);
+      else deletedCount += (deletedRows ?? []).length;
+    }
+    if (errors.length > 0) {
+      return NextResponse.json({ error: `Some batches failed: ${errors.join("; ")}`, deleted: deletedCount }, { status: 500 });
+    }
+    return NextResponse.json({ success: true, deleted: deletedCount });
   }
   const { id } = body;
   if (!id) return NextResponse.json({ error: "id, ids, or emails is required" }, { status: 400 });
