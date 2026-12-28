@@ -79,17 +79,63 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  // UPSERT all rows by email — if email exists, update ALL fields; if new, insert
+  // Step 1: De-duplicate intra-CSV by email (case-insensitive, "later row
+  // wins" — same semantics as the contacts bulk upload).
+  //
+  // Postgres aborts the whole statement with
+  //   "ON CONFLICT DO UPDATE command cannot affect row a second time"
+  // when a single INSERT ... ON CONFLICT DO UPDATE mentions the same key
+  // twice, so duplicated emails inside one upload MUST be collapsed before
+  // the upsert. Email is lowercased/trimmed during cleaning, so "X@Y.com"
+  // and "x@y.com" on two lines collapse too.
+  const byEmail = new Map<string, CleanedRow>();
+  let intraCsvDuplicates = 0;
+  const skippedRows: Array<{ email: string; reason: string }> = [];
+  for (const row of cleanedRows) {
+    if (byEmail.has(row.email)) {
+      intraCsvDuplicates++;
+      skippedRows.push({ email: row.email, reason: "duplicate email in CSV — later row wins" });
+    }
+    byEmail.set(row.email, row);
+  }
+  const uniqueRows = Array.from(byEmail.values());
+
+  // Step 2: Fetch which emails already exist so the response can report
+  // inserted vs updated separately (informational only — the upsert below
+  // remains the write of record). Email is the primary key, so one .in(...)
+  // batch of ≤200 emails returns ≤200 rows — far below PostgREST's 1000-row
+  // cap — and needs no pagination.
+  const existingEmails = new Set<string>();
+  const EMAIL_BATCH = 200;
+  const emailList = Array.from(byEmail.keys());
+  for (let b = 0; b < emailList.length; b += EMAIL_BATCH) {
+    const batch = emailList.slice(b, b + EMAIL_BATCH);
+    const { data: existing, error: fetchErr } = await supabase
+      .from("main_contacts")
+      .select("email")
+      .in("email", batch);
+    if (fetchErr) return NextResponse.json({ error: fetchErr.message }, { status: 500 });
+    for (const e of existing ?? []) existingEmails.add(String(e.email).trim().toLowerCase());
+  }
+
+  // Step 3: UPSERT all rows by email — if email exists, update ALL fields; if new, insert
   const { data, error } = await supabase
     .from("main_contacts")
-    .upsert(cleanedRows, { onConflict: "email" })
+    .upsert(uniqueRows, { onConflict: "email" })
     .select();
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
+  const inserted = uniqueRows.filter((r) => !existingEmails.has(r.email)).length;
+  const updated = uniqueRows.length - inserted;
+
   return NextResponse.json({
-    inserted: data?.length ?? 0,
-    upserted: data?.length ?? 0,
+    inserted,
+    updated,
+    upserted: data?.length ?? uniqueRows.length,
+    skipped: 0,
+    intraCsvDuplicates,
+    skippedRows,
     total: cleanedRows.length,
   }, { status: 201 });
 }
